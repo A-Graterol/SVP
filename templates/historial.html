@@ -1,55 +1,73 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <title>Historial de Escaneos</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"></script> 
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SVP — Historial de Escaneos</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
 </head>
 <body>
-    <div class="container">
-        <h1><i class="fas fa-clock"></i> Historial de Escaneos</h1>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <span class="pulse"></span>
+        <div>
+          <h1><i class="fas fa-clock-rotate-left"></i> Historial de Auditorías</h1>
+          <p class="subtitle">Registros persistidos localmente en SQLite</p>
+        </div>
+      </div>
+      <a href="/" class="btn btn-outline">
+        <i class="fas fa-arrow-left"></i> Volver al Escáner
+      </a>
+    </header>
 
-        <table>
-            <thead>
-                <tr>
-                    <th>ID</th>
-                    <th>IP</th>
-                    <th>Puerto</th>
-                    <th>Banner</th>
-                    <th>Vulnerabilidad</th>
-                    <th>Fecha</th>
-                    <th>Acciones</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for scan in scans %}
-                <tr>
-                    <td>{{ scan[0] }}</td>
-                    <td>{{ scan[1] }}</td>
-                    <td>{{ scan[2] }}</td>
-                    <td>{{ scan[3] }}</td>
-                    <td>{{ scan[5] }}</td>
-                    <td>{{ scan[6] }}</td>
-                    <td>
-                        <button onclick="deleteScan({{ scan[0] }})">
-                            <i class="fas fa-trash"></i>
-                        </button>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
+    <section class="card glass table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>IP</th>
+            <th>Puerto</th>
+            <th>Banner</th>
+            <th>Alertas</th>
+            <th>Fecha</th>
+            <th>Acción</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for scan in scans %}
+          <tr>
+            <td>#{{ scan[0] }}</td>
+            <td><code>{{ scan[1] }}</code></td>
+            <td><span class="port-badge">{{ scan[2] }}</span></td>
+            <td>{{ scan[3] }}</td>
+            <td>{{ scan[5] }}</td>
+            <td>{{ scan[6] }}</td>
+            <td>
+              <button class="btn-icon" type="button" onclick="deleteScan({{ scan[0] }})" title="Eliminar registro">
+                <i class="fas fa-trash"></i>
+              </button>
+            </td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="7" class="empty">No hay escaneos registrados todavía.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </main>
 
-    <script>
-        function deleteScan(scanId) {
-            if (confirm("¿Estás seguro de eliminar este registro?")) {
-                fetch(`/delete/${scanId}`, {
-                    method: "POST"
-                }).then(() => window.location.reload());
-            }
-        }
-    </script>
+  <script>
+    function deleteScan(scanId) {
+      if (confirm("¿Estás seguro de eliminar este registro?")) {
+        fetch(`/delete/${scanId}`, { method: "POST" })
+          .then(() => window.location.reload());
+      }
+    }
+  </script>
 </body>
 </html>

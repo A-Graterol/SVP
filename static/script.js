@@ -1,175 +1,124 @@
-function showModal() {
-    const modal = document.getElementById("modal");
-    const overlay = document.getElementById("modal-overlay");
+let selectedProfile = "custom";
 
-    if (modal && overlay) {
-        modal.classList.remove("hidden");
-        overlay.classList.remove("hidden");
-    } else {
-        console.error("No se encontró el modal o overlay.");
-    }
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function showModal() {
+  document.getElementById("modal")?.classList.remove("hidden");
+  document.getElementById("modal-overlay")?.classList.remove("hidden");
 }
 
 function hideModal() {
-    const modal = document.getElementById("modal");
-    const overlay = document.getElementById("modal-overlay");
-
-    if (modal && overlay) {
-        modal.classList.add("hidden");
-        overlay.classList.add("hidden");
-    }
+  document.getElementById("modal")?.classList.add("hidden");
+  document.getElementById("modal-overlay")?.classList.add("hidden");
 }
 
 function exportToPDF() {
-    const resultsDiv = document.getElementById("results");
-    if (!resultsDiv || !resultsDiv.innerHTML.trim()) {
-        alert("No hay resultados para exportar.");
-        return;
-    }
-
-    fetch("/results", { method: "GET" })
-        .then(response => {
-            if (!response.ok) throw new Error("Error al obtener los datos del escaneo.");
-            return response.json();
-        })
-        .then(data => {
-            return fetch("/export/pdf", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(data)
-            }).then(res => {
-                if (!res.ok) throw new Error("Fallo al generar el PDF desde Flask.");
-                return res.json();
-            });
-        })
-        .then(file => {
-            const downloadLink = document.getElementById("downloadLink");
-            if (downloadLink) {
-                downloadLink.href = "/download_pdf/" + file.file;
-            } else {
-                console.error("No se encontró el elemento 'downloadLink'");
-            }
-            showModal();
-        })
-        .catch(err => {
-            console.error("Error al generar PDF:", err);
-            alert("No se pudo generar el PDF. Inténtalo nuevamente.");
-        });
+  fetch("/results")
+    .then((res) => {
+      if (!res.ok) throw new Error("No hay resultados disponibles.");
+      return res.json();
+    })
+    .then((data) =>
+      fetch("/export/pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      })
+    )
+    .then((res) => res.json())
+    .then((file) => {
+      const link = document.getElementById("downloadLink");
+      if (link) link.href = `/download_pdf/${encodeURIComponent(file.file)}`;
+      showModal();
+    })
+    .catch((err) => alert(err.message));
 }
 
-function showHistory() {
-    const historyDiv = document.getElementById("history");
-    const tbody = document.getElementById("history-body");
+document.addEventListener("DOMContentLoaded", () => {
+  const pills = document.querySelectorAll(".pill");
+  const rangeFields = document.querySelectorAll(".range-field");
+  const scanForm = document.getElementById("scanForm");
+  const loader = document.getElementById("loader");
+  const results = document.getElementById("results");
+  const exportActions = document.getElementById("exportActions");
 
-    if (!historyDiv || !tbody) {
-        console.error("No se encontró el historial o tabla de contenido.");
-        return;
-    }
-
-    historyDiv.classList.toggle("hidden");
-
-    if (!historyDiv.classList.contains("hidden")) {
-        fetch("/historial")
-            .then(res => {
-                if (!res.ok) throw new Error("Fallo al cargar el historial.");
-                return res.json();
-            })
-            .then(rows => {
-                tbody.innerHTML = "";
-                rows.forEach(row => {
-                    const tr = document.createElement("tr");
-                    tr.innerHTML = `
-                        <td>${row[0]}</td>
-                        <td>${row[1]}</td>
-                        <td>${row[2]}</td>
-                        <td>${row[3]}</td>
-                        <td>${row[5]}</td>
-                        <td>${row[6]}</td>
-                        <td><button onclick="deleteScan(${row[0]})"><i class="fas fa-trash"></i></button></td>`;
-                    tbody.appendChild(tr);
-                });
-            })
-            .catch(err => {
-                console.error("Error al cargar historial:", err);
-                tbody.innerHTML = "<tr><td colspan='7'>Error al cargar historial.</td></tr>";
-            });
-    }
-}
-
-function deleteScan(scanId) {
-    if (confirm("¿Estás seguro de eliminar este registro?")) {
-        fetch(`/delete/${scanId}`, {
-            method: "POST"
-        }).then(() => showHistory());
-    }
-}
-
-document.addEventListener("DOMContentLoaded", function () {
-    const scanForm = document.getElementById("scanForm");
-    const loader = document.getElementById("loader");
-    const results = document.getElementById("results");
-
-    if (!scanForm || !loader || !results) {
-        console.warn("Algunos elementos no se cargaron correctamente.");
-        return;
-    }
-
-    scanForm.addEventListener("submit", function(e) {
-        e.preventDefault();
-
-        loader.classList.remove("hidden");
-        results.innerHTML = "";
-
-        const formData = {
-            ip: document.getElementById("ip").value,
-            start_port: parseInt(document.getElementById("start_port").value),
-            end_port: parseInt(document.getElementById("end_port").value)
-        };
-
-        fetch("/scan", {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify(formData)
-        })
-        .then(response => {
-            if (!response.ok) throw new Error("Error en la solicitud de escaneo.");
-            return response.json();
-        })
-        .then(data => {
-            let html = `<h2><i class="fas fa-server"></i> Resultados del escaneo en ${data.ip}</h2>`;
-            html += `<p>Puertos abiertos: ${data.total_open} | Duración: ${data.duration}</p>`;
-            html += `<ul>`;
-            data.open_ports.forEach(port => {
-                const banner = data.banners[port] || "Desconocido";
-                const description = data.port_descriptions[port] || "Desconocido";
-                const vulnerabilities = data.vulnerabilities[port]?.join(", ") || "Ninguna";
-                html += `
-                    <li title="${description} | Vuln.: ${vulnerabilities}">
-                        <i class="fas fa-plug"></i> Puerto <strong>${port}</strong> ➜ ABIERTO | Banner: "${banner}" | Vuln.: ${vulnerabilities}
-                    </li>`;
-            });
-            html += `</ul>`;
-            results.innerHTML = html;
-        })
-        .catch(error => {
-            console.error("Error:", error);
-            results.innerHTML = `<p>Error al realizar el escaneo: ${error.message}</p>`;
-        })
-        .finally(() => {
-            loader.classList.add("hidden"); // Ocultar loader
-        });
-});
-
-// Cerrar modal al hacer clic fuera de él
-const modalOverlay = document.getElementById("modal-overlay");
-if (modalOverlay) {
-    modalOverlay.addEventListener("click", function(event) {
-        if (event.target === this) {
-            hideModal();
-        }
+  pills.forEach((pill) => {
+    pill.addEventListener("click", () => {
+      pills.forEach((p) => p.classList.remove("active"));
+      pill.classList.add("active");
+      selectedProfile = pill.dataset.profile;
+      const isCustom = selectedProfile === "custom";
+      rangeFields.forEach((f) => f.classList.toggle("disabled", !isCustom));
     });
-}})
+  });
+
+  scanForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const ip = document.getElementById("ip").value.trim();
+    const start_port = document.getElementById("start_port").value;
+    const end_port = document.getElementById("end_port").value;
+
+    loader.classList.remove("hidden");
+    exportActions.classList.add("hidden");
+    results.innerHTML = "";
+
+    try {
+      const res = await fetch("/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ip, profile: selectedProfile, start_port, end_port }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Error al escanear.");
+
+      const riskLevel = data.risk?.level || "Bajo";
+      const rowsHtml = data.open_ports.length
+        ? data.open_ports
+            .map((port) => {
+              const desc = data.port_descriptions[port] || "Desconocido";
+              const banner = data.banners[port] || "Sin banner";
+              const vulns = data.vulnerabilities[String(port)] || [];
+              const vulnHtml = vulns.length
+                ? vulns.map((v) => `<span class="vuln-pill">${escapeHtml(v)}</span>`).join(" ")
+                : `<span class="subtitle">Sin alertas</span>`;
+              return `
+                <tr>
+                  <td><span class="port-badge">${port}</span></td>
+                  <td>${escapeHtml(desc)}</td>
+                  <td><code>${escapeHtml(banner)}</code></td>
+                  <td>${vulnHtml}</td>
+                </tr>`;
+            })
+            .join("")
+        : `<tr><td colspan="4" class="empty">No se encontraron puertos abiertos en el rango analizado.</td></tr>`;
+
+      results.innerHTML = `
+        <div class="summary-grid">
+          <div class="card glass stat"><div class="stat-val">${escapeHtml(data.ip)}</div><div class="stat-lbl">Host Objetivo</div></div>
+          <div class="card glass stat"><div class="stat-val">${data.total_open} / ${data.scanned_count}</div><div class="stat-lbl">Puertos Abiertos</div></div>
+          <div class="card glass stat"><div class="stat-val risk-${riskLevel.toLowerCase()}">${escapeHtml(riskLevel)}</div><div class="stat-lbl">Nivel de Riesgo</div></div>
+          <div class="card glass stat"><div class="stat-val">${escapeHtml(data.duration)}</div><div class="stat-lbl">Duración</div></div>
+        </div>
+        <div class="card glass table-wrap">
+          <table>
+            <thead>
+              <tr><th>Puerto</th><th>Servicio</th><th>Banner</th><th>Alertas de Seguridad</th></tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>`;
+
+      exportActions.classList.remove("hidden");
+    } catch (err) {
+      results.innerHTML = `<div class="card glass" style="color:#f87171;">${escapeHtml(err.message)}</div>`;
+    } finally {
+      loader.classList.add("hidden");
+    }
+  });
+});

@@ -1,57 +1,94 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <title>Escáner de Puertos 🔍</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    
-    <!-- Fuente de iconos Font Awesome (CDN segura) -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"> 
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SVP — Sistema Virtual de Puertos</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
 </head>
 <body>
-    <div class="container">
-        <h1><i class="fas fa-shield-alt"></i> Escáner de Puertos</h1>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <span class="pulse"></span>
+        <div>
+          <h1><i class="fas fa-shield-halved"></i> SVP // Sistema Virtual de Puertos</h1>
+          <p class="subtitle">Escáner concurrente, banner grabbing y análisis de exposición de red</p>
+        </div>
+      </div>
+      <a href="/historial" class="btn btn-outline">
+        <i class="fas fa-clock-rotate-left"></i> Historial SQLite
+      </a>
+    </header>
 
-        <form id="scanForm">
-            <label for="ip">Dirección IP:</label>
-            <input type="text" id="ip" name="ip" placeholder="Ejemplo: 192.168.1.1" required>
+    <section class="card glass">
+      <div class="profiles-bar">
+        <span class="label-mono">Perfiles rápidos:</span>
+        <button type="button" class="pill active" data-profile="custom">Personalizado</button>
+        <button type="button" class="pill" data-profile="critical">Puertos Críticos</button>
+        <button type="button" class="pill" data-profile="mikrotik">Red &amp; MikroTik</button>
+        <button type="button" class="pill" data-profile="web">Web &amp; APIs</button>
+        <button type="button" class="pill" data-profile="databases">Bases de Datos</button>
+      </div>
 
-            <label for="start_port">Puerto Inicial:</label>
-            <input type="number" id="start_port" name="start_port" min="1" max="65535" value="1" required>
-
-            <label for="end_port">Puerto Final:</label>
-            <input type="number" id="end_port" name="end_port" min="1" max="65535" value="1024" required>
-
-            <button type="submit"><i class="fas fa-network-wired"></i> Iniciar Escaneo</button>
-        </form>
-
-        <div id="loader" class="hidden">
-            <p><i class="fas fa-spinner fa-spin"></i> Escaneando puertos... por favor espera.</p>
+      <form id="scanForm" class="scan-grid">
+        <div class="field">
+          <label for="ip">Dirección IP Objetivo</label>
+          <input type="text" id="ip" name="ip" placeholder="Ej: 192.168.1.1 o 127.0.0.1" required />
         </div>
 
-        <div id="results"></div>
-
-        <div class="actions">
-            <button onclick="exportToPDF()"><i class="fas fa-file-pdf"></i> Exportar como PDF</button>
-            <a href="/historial" style="text-decoration: none;">
-                <button><i class="fas fa-history"></i> Ver Historial</button>
-            </a>
+        <div class="field range-field">
+          <label for="start_port">Puerto Inicial</label>
+          <input type="number" id="start_port" name="start_port" min="1" max="65535" value="1" required />
         </div>
+
+        <div class="field range-field">
+          <label for="end_port">Puerto Final</label>
+          <input type="number" id="end_port" name="end_port" min="1" max="65535" value="1024" required />
+        </div>
+
+        <div class="field submit-field">
+          <button type="submit" id="scanBtn" class="btn btn-primary">
+            <i class="fas fa-radar"></i> Iniciar Escaneo
+          </button>
+        </div>
+      </form>
+
+      <div id="loader" class="loader hidden">
+        <i class="fas fa-circle-notch fa-spin"></i>
+        <span>Analizando puertos y extrayendo banners...</span>
+      </div>
+    </section>
+
+    <section id="results" class="results-wrap"></section>
+
+    <section class="actions-bar hidden" id="exportActions">
+      <button type="button" class="btn btn-primary" onclick="exportToPDF()">
+        <i class="fas fa-file-pdf"></i> Exportar PDF
+      </button>
+      <a href="/export/json" class="btn btn-outline">
+        <i class="fas fa-code"></i> Descargar JSON
+      </a>
+      <a href="/export/csv" class="btn btn-outline">
+        <i class="fas fa-table"></i> Descargar CSV
+      </a>
+    </section>
+  </main>
+
+  <div id="modal-overlay" class="modal-overlay hidden" onclick="hideModal()">
+    <div id="modal" class="modal glass hidden" onclick="event.stopPropagation()">
+      <button class="close" type="button" onclick="hideModal()">&times;</button>
+      <h2><i class="fas fa-file-pdf"></i> Reporte PDF listo</h2>
+      <p>El reporte fue generado de forma segura en <code>reports/</code>.</p>
+      <a id="downloadLink" download href="#" class="btn btn-primary">
+        <i class="fas fa-download"></i> Descargar PDF
+      </a>
     </div>
+  </div>
 
-    <!-- Modal para descargar PDF -->
-    <div id="modal-overlay" class="hidden" onclick="hideModal()">
-        <div id="modal" onclick="event.stopPropagation();">
-            <span class="close" onclick="hideModal()">&times;</span>
-            <h2><i class="fas fa-file-pdf"></i> Archivo PDF generado</h2>
-            <p>El archivo se ha guardado como <strong>Escaneo de Puertos.pdf</strong></p>
-            <a id="downloadLink" download href="#" target="_blank">
-                <button><i class="fas fa-download"></i> Descargar PDF</button>
-            </a>
-        </div>
-    </div>
-
-    <!-- Archivo JS externo -->
-    <script src="{{ url_for('static', filename='script.js') }}"></script>
+  <script src="{{ url_for('static', filename='script.js') }}"></script>
 </body>
 </html>

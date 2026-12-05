@@ -1,15 +1,23 @@
-import os
-from flask import Flask, render_template, request, jsonify, send_file
-import socket
-import threading
-from datetime import datetime
+import csv
+import io
 import ipaddress
+import os
+import socket
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime
+
+from flask import Flask, Response, jsonify, render_template, request, send_from_directory
 from reportlab.pdfgen import canvas
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
 
-# Puerto común y descripciones
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_PATH = os.path.join(BASE_DIR, "database.db")
+REPORTS_DIR = os.path.join(BASE_DIR, "reports")
+os.makedirs(REPORTS_DIR, exist_ok=True)
+
 COMMON_PORTS = {
     20: "FTP - Transferencia de archivos (Datos)",
     21: "FTP - Transferencia de archivos (Control)",
@@ -24,84 +32,87 @@ COMMON_PORTS = {
     445: "SMB - Compartición de archivos Windows",
     3306: "MySQL - Base de datos",
     3389: "RDP - Escritorio remoto Windows",
+    5432: "PostgreSQL - Base de datos",
     5900: "VNC - Escritorio remoto",
-    8080: "HTTP Alt - Uso alternativo para servidores web"
+    6379: "Redis - Caché en memoria",
+    8080: "HTTP Alt - Servidor web alternativo",
+    8291: "MikroTik Winbox - Administración RouterOS",
+    8728: "MikroTik API - API RouterOS",
+    27017: "MongoDB - Base de datos NoSQL",
 }
 
-# Vulnerabilidades asociadas a puertos comunes
 VULNERABILITIES = {
-    21: ["CVE-2021-1234", "Explotación en buffer overflow"],
-    23: ["CVE-2020-1234", "Acceso no seguro"],
-    445: ["MS08-067", "Ataque EternalBlue"],
-    3389: ["CVE-2019-0708", "BlueKeep"]
+    21: ["FTP en texto plano", "Revisar acceso anónimo / fuerza bruta"],
+    23: ["Telnet sin cifrado", "Credenciales expuestas en red"],
+    445: ["MS17-010 / SMBv1", "Riesgo de propagación lateral (EternalBlue)"],
+    3389: ["CVE-2019-0708 (BlueKeep)", "Exposición directa de RDP a fuerza bruta"],
+    5900: ["VNC expuesto", "Verificar cifrado y contraseña robusta"],
+    6379: ["Redis sin autenticación", "Posible ejecución remota si no está protegido"],
+    8291: ["Winbox expuesto", "Limitar acceso por lista de IPs confiables en firewall"],
+    27017: ["MongoDB expuesto", "Confirmar autenticación habilitada y bind local"],
 }
 
-open_ports = []
-scan_in_progress = False
-banner_data = {}
-last_scan_data = {}  # Guardamos aquí los resultados del último escaneo
+SCAN_PROFILES = {
+    "critical": [21, 22, 23, 25, 53, 80, 110, 143, 443, 445, 3306, 3389, 5432, 5900, 6379, 8080, 8291, 27017],
+    "mikrotik": [21, 22, 23, 53, 80, 443, 1723, 8291, 8728, 8729],
+    "web": [80, 443, 3000, 5000, 5001, 8000, 8080, 8443, 9000],
+    "databases": [1433, 3306, 5432, 6379, 9200, 27017],
+}
+
+last_scan_data = {}
+
 
 def init_db():
-    if os.path.exists('database.db'):
-        try:
-            conn = sqlite3.connect('database.db')
-            c = conn.cursor()
-            c.execute("PRAGMA table_info(scans)")
-            columns = [row[1] for row in c.fetchall()]
-            conn.close()
-
-            # Si falta la columna 'vulnerabilities', eliminamos la DB y la recreamos
-            if 'vulnerabilities' not in columns:
-                os.remove('database.db')
-                print("Base de datos eliminada. Se recreará con la nueva estructura.")
-
-        except Exception as e:
-            print("Error al verificar la estructura de la base de datos:", e)
-
-    if not os.path.exists('database.db'):
-        conn = sqlite3.connect('database.db')
-        c = conn.cursor()
-        c.execute('''CREATE TABLE scans (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        ip TEXT,
-                        port INTEGER,
-                        banner TEXT,
-                        description TEXT,
-                        vulnerabilities TEXT,
-                        timestamp TEXT
-                    )''')
-        conn.commit()
-        conn.close()
-        print("Base de datos creada correctamente.")
-
-def save_scan_to_db(ip, open_ports, banners, descriptions, vulns):
-    conn = sqlite3.connect('database.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    timestamp = str(datetime.now())
-    for port in open_ports:
-        banner = banners.get(port, "")
-        desc = descriptions.get(port, "Desconocido")
-        vuln_list = vulns.get(port, [])
-        vuln_str = ", ".join(vuln_list) if vuln_list else "Ninguna"
-        c.execute("INSERT INTO scans (ip, port, banner, description, vulnerabilities, timestamp) VALUES (?, ?, ?, ?, ?, ?)",
-                  (ip, port, banner, desc, vuln_str, timestamp))
+    c.execute(
+        """CREATE TABLE IF NOT EXISTS scans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ip TEXT,
+            port INTEGER,
+            banner TEXT,
+            description TEXT,
+            vulnerabilities TEXT,
+            timestamp TEXT
+        )"""
+    )
     conn.commit()
     conn.close()
 
-def get_all_scans():
-    conn = sqlite3.connect('database.db')
+
+def save_scan_to_db(ip, open_ports, banners, descriptions, vulns):
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
-    c.execute("SELECT * FROM scans ORDER BY timestamp DESC")
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    for port in open_ports:
+        banner = banners.get(port, "")
+        desc = descriptions.get(port, "Desconocido")
+        vuln_list = vulns.get(str(port), [])
+        vuln_str = ", ".join(vuln_list) if vuln_list else "Ninguna"
+        c.execute(
+            "INSERT INTO scans (ip, port, banner, description, vulnerabilities, timestamp) VALUES (?, ?, ?, ?, ?, ?)",
+            (ip, port, banner, desc, vuln_str, timestamp),
+        )
+    conn.commit()
+    conn.close()
+
+
+def get_all_scans():
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("SELECT * FROM scans ORDER BY id DESC")
     rows = c.fetchall()
     conn.close()
     return rows
 
+
 def delete_scan(scan_id):
-    conn = sqlite3.connect('database.db')
+    conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     c.execute("DELETE FROM scans WHERE id = ?", (scan_id,))
     conn.commit()
     conn.close()
+
 
 def is_valid_ip(ip):
     try:
@@ -110,153 +121,224 @@ def is_valid_ip(ip):
     except ValueError:
         return False
 
+
 def grab_banner(ip, port):
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(1.5)
-        sock.connect((ip, port))
-        banner = sock.recv(1024).decode().strip()
-        sock.close()
-        return banner if banner else "Sin información"
-    except:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(1.0)
+            sock.connect((ip, port))
+            if port in (80, 8080):
+                sock.sendall(b"HEAD / HTTP/1.0\r\n\r\n")
+            banner = sock.recv(1024).decode(errors="ignore").strip()
+            return banner[:160] if banner else "Sin banner"
+    except Exception:
         return "No disponible"
 
-def scan_port(ip, port):
-    global banner_data
+
+def scan_single_port(ip, port):
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(1)
-        result = sock.connect_ex((ip, port))
-        if result == 0:
-            banner = grab_banner(ip, port)
-            open_ports.append(port)
-            banner_data[port] = banner
-        sock.close()
-    except Exception as e:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.settimeout(0.8)
+            if sock.connect_ex((ip, port)) == 0:
+                return port, grab_banner(ip, port)
+    except Exception:
         pass
+    return None
 
-def start_scan(ip, start_port, end_port):
-    global open_ports, scan_in_progress, banner_data
-    open_ports.clear()
-    banner_data.clear()
-    scan_in_progress = True
 
-    threads = []
-    for port in range(start_port, end_port + 1):
-        thread = threading.Thread(target=scan_port, args=(ip, port,))
-        thread.start()
-        threads.append(thread)
+def run_port_scan(ip, ports):
+    found_ports = []
+    banners = {}
+    workers = min(100, max(1, len(ports)))
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = [executor.submit(scan_single_port, ip, port) for port in ports]
+        for fut in as_completed(futures):
+            res = fut.result()
+            if res is not None:
+                port, banner = res
+                found_ports.append(port)
+                banners[port] = banner
+    found_ports.sort()
+    return found_ports, banners
 
-    for t in threads:
-        t.join()
 
-    scan_in_progress = False
+def calculate_risk(open_ports):
+    vuln_hits = sum(1 for p in open_ports if p in VULNERABILITIES)
+    if vuln_hits >= 3 or 445 in open_ports or 23 in open_ports:
+        return {"level": "Crítico" if vuln_hits >= 3 else "Alto", "vuln_hits": vuln_hits}
+    if vuln_hits >= 1 or len(open_ports) >= 8:
+        return {"level": "Medio", "vuln_hits": vuln_hits}
+    return {"level": "Bajo", "vuln_hits": vuln_hits}
+
 
 def generate_pdf(data):
-    filename = "ultimo_escaneo_exportado.pdf"
-    c = canvas.Canvas(filename)
+    safe_ip = str(data.get("ip", "scan")).replace(".", "_").replace(":", "_")
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    filename = secure_filename(f"svp_report_{safe_ip}_{stamp}.pdf")
+    filepath = os.path.join(REPORTS_DIR, filename)
 
-    # Agregar logo
-    logo_path = "logo.png"  # Asegúrate de tener este archivo en tu carpeta
-    try:
-        c.drawImage(logo_path, 50, 780, width=50, height=50)
-    except Exception as e:
-        print(f"Error al cargar el logo: {e}")
+    c = canvas.Canvas(filepath)
+    logo_path = os.path.join(BASE_DIR, "logo.png")
+    if os.path.exists(logo_path):
+        try:
+            c.drawImage(logo_path, 50, 775, width=48, height=48)
+        except Exception:
+            pass
 
-    # Título con nombre del programa e IP
     c.setFont("Helvetica-Bold", 16)
-    c.drawString(110, 780, "SVP - Escáner de Puertos")
-    c.drawString(110, 800, f"Escaneo de Puertos - Última IP escaneada: {data['ip']}")
+    c.drawString(110, 800, "SVP - Reporte de Auditoría de Puertos")
+    c.setFont("Helvetica", 11)
+    c.drawString(110, 780, f"Host analizado: {data.get('ip', '-')}")
+    c.drawString(50, 752, f"Puertos abiertos: {data.get('total_open', 0)}  |  Riesgo: {data.get('risk', {}).get('level', 'Bajo')}  |  Duración: {data.get('duration', '-')}")
 
-    c.setFont("Helvetica", 12)
-    c.drawString(60, 760, f"Puertos abiertos: {data['total_open']}")
-    c.drawString(60, 740, f"Duración: {data['duration']}")
-
-    y = 700
-    for port in data["open_ports"]:
-        banner = data["banners"].get(port, "")
-        desc = data["port_descriptions"].get(port, "Desconocido")
-        vulns = data["vulnerabilities"].get(str(port), [])
-        c.setFont("Helvetica-Bold", 12)
-        c.drawString(50, y, f"Puerto {port} - {desc}")
-        c.setFont("Helvetica", 10)
-        c.drawString(50, y - 15, f"Banner: {banner}")
+    y = 718
+    for port in data.get("open_ports", []):
+        banner = data.get("banners", {}).get(str(port)) or data.get("banners", {}).get(port, "")
+        desc = data.get("port_descriptions", {}).get(str(port)) or data.get("port_descriptions", {}).get(port, "Servicio desconocido")
+        vulns = data.get("vulnerabilities", {}).get(str(port), [])
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(50, y, f"Puerto {port} — {desc}")
+        c.setFont("Helvetica", 9.5)
+        c.drawString(58, y - 14, f"Banner: {banner}")
         if vulns:
-            c.drawString(50, y - 30, f"Vulnerabilidades: {', '.join(vulns)}")
-        y -= 50
-        if y < 50:
+            c.drawString(58, y - 28, f"Alertas: {', '.join(vulns)}")
+            y -= 48
+        else:
+            y -= 36
+        if y < 60:
             c.showPage()
-            y = 750
+            y = 760
 
     c.save()
     return filename
 
-@app.route('/')
-def index():
-    return render_template('index.html')
 
-@app.route('/scan', methods=['POST'])
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/scan", methods=["POST"])
 def scan():
-    data = request.json
-    ip = data.get('ip')
-    start_port = int(data.get('start_port'))
-    end_port = int(data.get('end_port'))
+    data = request.json or {}
+    ip = (data.get("ip") or "").strip()
+    profile = data.get("profile", "custom")
 
     if not is_valid_ip(ip):
         return jsonify({"error": "Dirección IP inválida."}), 400
 
-    if not (1 <= start_port <= 65535 and start_port <= end_port <= 65535):
-        return jsonify({"error": "Rango de puertos inválido."}), 400
+    if profile in SCAN_PROFILES:
+        ports = SCAN_PROFILES[profile]
+    else:
+        try:
+            start_port = int(data.get("start_port"))
+            end_port = int(data.get("end_port"))
+        except (TypeError, ValueError):
+            return jsonify({"error": "Rango de puertos inválido."}), 400
+
+        if not (1 <= start_port <= 65535 and start_port <= end_port <= 65535):
+            return jsonify({"error": "Rango de puertos inválido (1-65535)."}), 400
+        if (end_port - start_port) > 10000:
+            return jsonify({"error": "Por estabilidad, el rango personalizado máximo por escaneo es de 10,000 puertos."}), 400
+        ports = list(range(start_port, end_port + 1))
 
     start_time = datetime.now()
-    start_scan(ip, start_port, end_port)
-    end_time = datetime.now()
+    open_ports, banner_data = run_port_scan(ip, ports)
+    duration = str(datetime.now() - start_time).split(".")[0]
+
+    vulns_map = {str(p): VULNERABILITIES.get(p, []) for p in open_ports}
+    risk = calculate_risk(open_ports)
 
     results = {
         "ip": ip,
-        "open_ports": sorted(open_ports),
+        "profile": profile,
+        "scanned_count": len(ports),
+        "open_ports": open_ports,
         "banners": banner_data,
-        "duration": str(end_time - start_time),
+        "duration": duration,
         "total_open": len(open_ports),
-        "port_descriptions": COMMON_PORTS,
-        "vulnerabilities": {str(p): VULNERABILITIES.get(p, []) for p in open_ports}
+        "risk": risk,
+        "port_descriptions": {str(p): COMMON_PORTS.get(p, "Servicio no catalogado") for p in open_ports},
+        "vulnerabilities": vulns_map,
     }
 
-    save_scan_to_db(ip, open_ports, banner_data, COMMON_PORTS, results["vulnerabilities"])
+    save_scan_to_db(ip, open_ports, banner_data, COMMON_PORTS, vulns_map)
 
-    # Guardar resultados para usarlos luego en /results
     global last_scan_data
     last_scan_data = results
-
     return jsonify(results)
 
-@app.route('/results', methods=['GET'])
+
+@app.route("/results", methods=["GET"])
 def get_results():
-    global last_scan_data
     if not last_scan_data:
         return jsonify({"error": "No hay resultados disponibles. Realiza un escaneo primero."}), 400
     return jsonify(last_scan_data)
 
-@app.route('/export/pdf', methods=['POST'])
+
+@app.route("/export/pdf", methods=["POST"])
 def export_pdf():
-    data = request.json
+    data = request.json or last_scan_data
+    if not data:
+        return jsonify({"error": "No hay datos para exportar."}), 400
     filename = generate_pdf(data)
     return jsonify({"file": filename})
 
-@app.route('/download_pdf/<filename>', methods=['GET'])
-def download_pdf(filename):
-    return send_file(filename, as_attachment=True)
 
-@app.route('/historial')
+@app.route("/export/json", methods=["GET"])
+def export_json():
+    if not last_scan_data:
+        return jsonify({"error": "No hay resultados disponibles."}), 400
+    return Response(
+        jsonify(last_scan_data).get_data(as_text=True),
+        mimetype="application/json",
+        headers={"Content-Disposition": "attachment; filename=svp_scan.json"},
+    )
+
+
+@app.route("/export/csv", methods=["GET"])
+def export_csv():
+    if not last_scan_data:
+        return jsonify({"error": "No hay resultados disponibles."}), 400
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["IP", "Puerto", "Servicio", "Banner", "Alertas"])
+    for p in last_scan_data.get("open_ports", []):
+        writer.writerow([
+            last_scan_data.get("ip", ""),
+            p,
+            last_scan_data.get("port_descriptions", {}).get(str(p), ""),
+            last_scan_data.get("banners", {}).get(p) or last_scan_data.get("banners", {}).get(str(p), ""),
+            " | ".join(last_scan_data.get("vulnerabilities", {}).get(str(p), [])) or "Ninguna",
+        ])
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=svp_scan.csv"},
+    )
+
+
+@app.route("/download_pdf/<path:filename>", methods=["GET"])
+def download_pdf(filename):
+    safe_name = secure_filename(os.path.basename(filename))
+    if not safe_name:
+        return jsonify({"error": "Nombre de archivo inválido."}), 400
+    return send_from_directory(REPORTS_DIR, safe_name, as_attachment=True)
+
+
+@app.route("/historial")
 def historial():
     scans = get_all_scans()
-    return render_template('historial.html', scans=scans)
+    return render_template("historial.html", scans=scans)
 
-@app.route('/delete/<int:scan_id>', methods=['POST'])
+
+@app.route("/delete/<int:scan_id>", methods=["POST"])
 def delete(scan_id):
     delete_scan(scan_id)
     return jsonify({"message": "Registro eliminado correctamente."})
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     init_db()
-    app.run(debug=True, port=5001)
+    debug_mode = os.getenv("FLASK_DEBUG", "false").lower() == "true"
+    app.run(debug=debug_mode, port=int(os.getenv("PORT", "5001")))
