@@ -48,6 +48,7 @@ body {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 14px;
+  -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
 }
 
