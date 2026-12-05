@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Local Database & Runtime Artifacts
+*.db
+*.sqlite
+*.sqlite3
+*.pdf
+*.log
+
+# Environment & OS
+.env
+.env.*
+.DS_Store
+Thumbs.db

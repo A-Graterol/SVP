@@ -1,47 +1,52 @@
-```
-# 🔥 SVP (Sistema Virtual de Puertos)
+# SVP — Sistema Virtual de Puertos
 
-## 📌 Descripción  
-SVP es una herramienta avanzada de **escaneo de puertos** desarrollada en **Python** con **Flask**,
-enfocada en la detección de vulnerabilidades y el análisis de seguridad. Su sistema permite almacenar
-datos en una **base de datos**, registrar **IP**, identificar amenazas, extraer **banners de seguridad**,
-y generar reportes en **PDF** con información detallada sobre los escaneos realizados.
+Herramienta web de **escaneo de puertos, extracción de banners y auditoría básica de red** desarrollada en **Python + Flask**, con persistencia local en **SQLite** y exportación de reportes en **PDF**.
 
-## 🌟 Características  
-✔️ **Escaneo de puertos** para analizar la seguridad de una red  
-✔️ 🛡️ **Detección de vulnerabilidades** y evaluación de amenazas  
-✔️ 📋 **Obtención de banners de seguridad** para identificación de servicios  
-✔️ 🗄️ **Base de datos integrada** para almacenar y consultar escaneos previos  
-✔️ 📄 **Generación de informes en PDF** con detalles de cada análisis  
-✔️ 📜 **Historial de escaneos** accesible desde la interfaz  
+---
 
-## 🚀 Instalación  
-Para instalar y ejecutar SVP, sigue estos pasos:  
+## Características
 
-```sh
-git clone https://github.com/usuario/svp.git
-cd svp
+- **Escaneo de puertos TCP** sobre IPs individuales o rangos de red.
+- **Banner Grabbing** para identificar servicios expuestos en puertos abiertos.
+- **Detección básica de vulnerabilidades conocidas** asociadas a puertos críticos (FTP, Telnet, SMB, RDP).
+- **Historial persistente en SQLite** (`database.db` se genera automáticamente en el primer arranque).
+- **Exportación de reportes en PDF** con ReportLab.
+
+---
+
+## Instalación y Uso
+
+```bash
+git clone https://github.com/A-Graterol/SVP.git
+cd SVP
+python -m venv .venv
+# Windows: .venv\Scripts\activate | Linux/macOS: source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-## 🖥️ Uso  
-Para iniciar la herramienta, usa el siguiente comando:  
-
-```sh
 python app.py
 ```
 
-Luego, accede a la interfaz web en `http://localhost:5001` para comenzar el escaneo.
+Luego abre `http://localhost:5001` en tu navegador.
 
-## 🔧 Dependencias  
-SVP utiliza las siguientes dependencias:  
-- 🐍 **Python** (>=3.x)  
-- 🌐 **Flask**  
-- 🗄️ **SQLite/MySQL** (según configuración)  
-- 📝 **Bibliotecas para generación de PDF de los puertos escaneados**  
+---
 
-## 🤝 Contribución  
-Si deseas mejorar SVP, envía un **pull request** o abre un **issue** en el repositorio para colaborar en su desarrollo.
+## Stack Tecnológico
 
-## 📜 Licencia  
-Este proyecto está bajo la licencia **MIT**, permitiendo su uso y modificación dentro de los términos establecidos.
+- **Backend:** Python 3, Flask, `socket`, `threading`, `ipaddress`
+- **Base de datos:** SQLite (`sqlite3`, auto-inicializada en `init_db()`)
+- **Reportes:** ReportLab (`PDF`)
+- **Frontend:** HTML5, CSS3, JavaScript (`templates/`, `static/`)
+
+---
+
+## Roadmap de Mejoras
+
+- [ ] Migrar el escaneo de puertos a `asyncio` para mayor velocidad y menor uso de hilos.
+- [ ] Exportación adicional de resultados en formato JSON y CSV.
+- [ ] Validación estricta de rangos CIDR y límite de concurrencia configurable por `.env`.
+- [ ] Contenerización con `Dockerfile` y `docker-compose.yml`.
+
+---
+
+## Licencia
+
+MIT
